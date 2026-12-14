@@ -1,0 +1,20 @@
+# Local IDE & Gradle
+.gradle/
+build/
+app/build/
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing Secrets (NEVER commit)
+*.keystore
+*.jks
+keystore.properties
+
+# OS & Temp
+.DS_Store
+Thumbs.db
+*.log
