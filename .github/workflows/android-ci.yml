@@ -108,14 +108,14 @@ jobs:
           fi
           CERT_OUT=$("$BT_DIR/apksigner" verify --print-certs "$APK")
           echo "$CERT_OUT"
-          ACTUAL_SHA=$(printf '%s\n' "$CERT_OUT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2) }')
+          ACTUAL_SHA=$(printf '%s\n' "$CERT_OUT" | awk '/certificate SHA-256 digest:/ { print tolower($NF); exit }')
           PINNED_SHA=$(printf '%s' "${EXPECTED_SIGNER_SHA256:-4addc4ba15fa8075ec49b43a678fa566b260dc11242e1d920109d4d218951eb9}" | tr '[:upper:]' '[:lower:]')
           if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$PINNED_SHA" ]; then
             echo "ERROR: Signer certificate SHA-256 mismatch! actual=$ACTUAL_SHA expected=$PINNED_SHA"
             exit 1
           fi
           BADGING=$("$BT_DIR/aapt2" dump badging "$APK")
-          APK_VER=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+          APK_VER=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | awk 'NR==1 { print }')
           if [ "v${APK_VER}" != "$TAG_NAME" ]; then
             echo "ERROR: Git tag ($TAG_NAME) does not match APK versionName (v$APK_VER)!"
             exit 1
