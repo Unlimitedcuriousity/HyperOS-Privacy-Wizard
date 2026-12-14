@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import io.github.hyperos.privacywizard.core.DeviceAuditState
 import io.github.hyperos.privacywizard.core.FirewallAuditState
 import io.github.hyperos.privacywizard.core.FirewallTargetStatus
+import io.github.hyperos.privacywizard.core.FullScanSnapshot
 import io.github.hyperos.privacywizard.core.HostsAuditState
 import io.github.hyperos.privacywizard.core.LogEntry
+import io.github.hyperos.privacywizard.core.OperationCoordinator
 import io.github.hyperos.privacywizard.core.PrivacyEngine
 import io.github.hyperos.privacywizard.core.TelemetryPkgStatus
 import io.github.hyperos.privacywizard.core.VerificationItem
@@ -16,8 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 data class WizardUiState(
     val isBusy: Boolean = false,
@@ -36,7 +36,12 @@ data class WizardUiState(
 
 class WizardViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = PrivacyEngine(application)
-    private val opMutex = Mutex()
+    private val opMutex = OperationCoordinator.mutex
+
+    // H11: Track explicit user toggles separately so pre-Root `selected=false` placeholders never overwrite discovered defaults!
+    private val userTelemetryChoices = mutableMapOf<String, Boolean>()
+    private val userFirewallChoices = mutableMapOf<String, Boolean>()
+
     private val _ui = MutableStateFlow(WizardUiState())
     val ui: StateFlow<WizardUiState> = _ui.asStateFlow()
 
@@ -53,7 +58,11 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update { state ->
             state.copy(
                 telemetryPkgs = state.telemetryPkgs.map {
-                    if (it.spec.packageName == packageName) it.copy(selected = !it.selected) else it
+                    if (it.spec.packageName == packageName) {
+                        val next = !it.selected
+                        userTelemetryChoices[packageName] = next
+                        it.copy(selected = next)
+                    } else it
                 }
             )
         }
@@ -65,7 +74,11 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
             state.copy(
                 firewall = state.firewall.copy(
                     targets = state.firewall.targets.map {
-                        if (it.spec.packageName == packageName) it.copy(selected = !it.selected) else it
+                        if (it.spec.packageName == packageName) {
+                            val next = !it.selected
+                            userFirewallChoices[packageName] = next
+                            it.copy(selected = next)
+                        } else it
                     }
                 )
             )
@@ -104,37 +117,38 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 必须在持有 opMutex 时调用，保证绝不与任何写操作并发覆写状态（修复 P1-14）。
+     * 必须在持有进程级 OperationCoordinator.mutex 时调用，保证单次扫描驱动一致状态（修复 H10 / H11）。
      */
-    private suspend fun refreshInternal() {
-        val prevPkgSel = _ui.value.telemetryPkgs.associate { it.spec.packageName to it.selected }
-        val prevFwSel = _ui.value.firewall.targets.associate { it.spec.packageName to it.selected }
+    private suspend fun refreshInternal(): FullScanSnapshot {
+        val scan = engine.runFullScan()
 
-        val (dev, pkgs, fwHosts) = engine.runFullScan()
-        val (fw, hosts) = fwHosts
-
-        val mergedPkgs = pkgs.map { item ->
+        val mergedPkgs = scan.telemetryPkgs.map { item ->
             val present = item.installedU0 == true || item.installedU999 == true
-            val kept = prevPkgSel[item.spec.packageName]
-            if (kept != null && present) item.copy(selected = kept) else item
+            val explicit = userTelemetryChoices[item.spec.packageName]
+            if (explicit != null && present) item.copy(selected = explicit) else item
         }
-        val mergedFwTargets: List<FirewallTargetStatus> = fw.targets.map { item ->
-            val kept = prevFwSel[item.spec.packageName]
-            if (kept != null && item.isInstalled) item.copy(selected = kept) else item
+        val mergedFwTargets: List<FirewallTargetStatus> = scan.firewall.targets.map { item ->
+            val explicit = userFirewallChoices[item.spec.packageName]
+            if (explicit != null && item.isInstalled) item.copy(selected = explicit) else item
         }
+        val mergedScan = scan.copy(
+            telemetryPkgs = mergedPkgs,
+            firewall = scan.firewall.copy(targets = mergedFwTargets)
+        )
 
         _ui.update {
             it.copy(
-                device = dev,
-                telemetryPkgs = mergedPkgs,
-                firewall = fw.copy(targets = mergedFwTargets),
-                hosts = hosts
+                device = mergedScan.device,
+                telemetryPkgs = mergedScan.telemetryPkgs,
+                firewall = mergedScan.firewall,
+                hosts = mergedScan.hosts
             )
         }
+        return mergedScan
     }
 
     fun executeStep1LockOta() = runSerializedAction("正在锁死自动 OTA...") {
-        val log = engine.lockAutoOta()
+        val log = engine.lockAutoOta(_ui.value.device.isXiaomiRom)
         appendLog(log, advanceToStep = if (log.ok) 2 else null)
     }
 
@@ -142,7 +156,7 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
         val selected = _ui.value.telemetryPkgs
             .filter { it.selected && (it.installedU0 == true || it.installedU999 == true) }
             .map { it.spec.packageName }
-        val log = engine.disableSelectedTelemetry(selected, _ui.value.device.hasUser999 == true)
+        val log = engine.disableSelectedTelemetry(selected, _ui.value.device.hasUser999)
         appendLog(log, advanceToStep = if (log.ok) 3 else null)
     }
 
@@ -150,17 +164,17 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
         val selectedPkgs = _ui.value.firewall.targets
             .filter { it.selected && it.isInstalled }
             .map { it.spec.packageName }
-        val log = engine.applyAfwallBlacklist(selectedPkgs, _ui.value.device.hasUser999 == true)
+        val log = engine.applyAfwallBlacklist(selectedPkgs, _ui.value.device.hasUser999)
         appendLog(log, advanceToStep = if (log.ok) 4 else null)
     }
 
-    fun executeStep4Hosts() = runSerializedAction("正在补漏 7 域并纯内存挂载 Hosts...") {
+    fun executeStep4Hosts() = runSerializedAction("正在设备端校验补 7 域并纯内存挂载 Hosts...") {
         val log = engine.applyHostsMemoryMount()
         appendLog(log, advanceToStep = if (log.ok) 5 else null)
     }
 
-    fun executeStep5PrivacyAndScript() = runSerializedAction("正在收紧隐私开关并部署恢复脚本...") {
-        val log = engine.applyPrivacySwitchesAndRestoreScript()
+    fun executeStep5PrivacyAndScript() = runSerializedAction("正在收紧隐私开关并原子部署恢复脚本...") {
+        val log = engine.applyPrivacySwitchesAndRestoreScript(_ui.value.device.isXiaomiRom)
         appendLog(log, advanceToStep = null)
     }
 
@@ -169,13 +183,20 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
         appendLog(log, advanceToStep = null)
     }
 
+    /**
+     * H11: 单次全量扫描同时刷新界面状态并生成验收弹窗，消除双重扫描竞态。
+     */
     fun executeFullVerification() {
         viewModelScope.launch {
             if (!opMutex.tryLock()) return@launch
             try {
                 _ui.update { it.copy(isBusy = true, busyLabel = "正在执行全链路只读验收...") }
-                val items = engine.runFullVerification()
-                refreshInternal()
+                val scan = refreshInternal()
+                val selectedTelemetry = scan.telemetryPkgs
+                    .filter { it.selected && (it.installedU0 == true || it.installedU999 == true) }
+                    .map { it.spec.packageName }
+                    .toSet()
+                val items = engine.buildVerificationItems(scan, selectedTelemetry)
                 _ui.update { it.copy(verificationItems = items) }
             } catch (e: Exception) {
                 _ui.update { it.copy(bannerMessage = "验收异常：${e.message}") }
@@ -188,7 +209,7 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
 
     fun executeRollbackAll() {
         _ui.update { it.copy(showRollbackDialog = false) }
-        runSerializedAction("正在按快照回滚本向导改动...") {
+        runSerializedAction("正在按版本化快照回滚本向导改动...") {
             val log = engine.rollbackAll()
             appendLog(log, advanceToStep = if (log.ok) 1 else null)
         }

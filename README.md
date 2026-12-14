@@ -41,17 +41,18 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 | :--- | :--- | :--- |
 | **步骤 1 · 设备体检 & 锁 OTA** | 读取机型、HyperOS 版本、双开空间状态、挂起 OTA 与配套软件状态；一键锁死并回读校验 4 项自动更新标志。 | 保留 `com.android.updater` 核心包不禁用；非小米 ROM 显示明确提示。 |
 | **步骤 2 · 应用层禁用 + 双开补刀** | 动态扫描本机已安装的 7 大遥测/广告组件并停用。 | **同步检查并禁用 `User 999` 双开空间活跃包**；仅用 `pm disable-user`，先做状态快照再修改。 |
-| **步骤 3 · AFWall+ 动态 UID 断网** | 写入前实时重查 `pm list packages -U` 获取本机真实 UID，使用标准 XML DOM 分别安全写入 `AFWallPrefs.xml` 与全局开关文件 `dev.ukanth.ufirewall_preferences.xml`。 | **代码层写死过滤 `UID 1000`（含多用户映射如 `99901000`）与 `<10000` 系统 UID；检测 `sharedUserId` 冲突自动中止；检测到已有白名单模式直接拒绝覆盖！** |
-| **步骤 4 · 纯内存 Hosts 挂载 & 补 7 域** | 纯内存 `mount --bind /data/adb/hosts/hosts /system/etc/hosts`，按严格解析器补齐 7 个常见漏网遥测域并记录挂载所有权标记；提供「一键复制 7 域」安全粘贴至 AdAway。 | **零改写只读 `/system` 分区；绝不直接篡改 AdAway 底层 SQLite 数据库（零 WAL 毁库风险）；纯本地核验零外网请求。** |
-| **步骤 5 · 隐私收口 & 重启恢复脚本** | 关闭后台 WLAN 随时扫描、弱网自动切换、个性化广告与日志上报，并在应用专属路径部署 SHA-256 可校验的恢复脚本 `/data/adb/hyperos_privacy_wizard/restore_privacy.sh`。 | **不静默修改无线调试开关或授权超时；不盲目回放第三方 `rules*.restore` 文件**，仅通过 AFWall+ 原生广播恢复并验通双栈规则。 |
+| **步骤 3 · AFWall+ 动态 UID 断网** | 写入前实时严格解析 `pm list packages -U`（拒绝冲突/畸形清单与 `sharedUserId` 冲突），使用标准 XML DOM 在 Root 专属目录暂存并事务替换 `AFWallPrefs.xml` 与全局开关文件 `dev.ukanth.ufirewall_preferences.xml`。 | **代码层排除全部 `<10000` 及多用户 `UID 1000`；硬拒绝白名单/缺失或重复 `BlockMode`/多配置文件模式及未恢复 `.bak`；通过纯 Kotlin 规则解析器同时核验 IPv4/IPv6 双栈挂钩与零系统 UID 违规。** |
+| **步骤 4 · 纯内存 Hosts 挂载 & 补 7 域** | 全程在设备端零截断复制与校验 `/data/adb/hosts/hosts`（挂载前校验无核心云误拦、无非回环冲突），纯内存 `mount --bind` 至 `/system/etc/hosts` 并记录 `BOOT_ID` / `MOUNT_ID` / `DEV_INO` 归属标记；提供「一键复制 7 域」手动粘入 AdAway。 | **零改写只读 `/system` 分区；绝不截断大体积 Hosts 文件，绝不直接篡改 AdAway `app.db` 数据库；纯本地核验零外网请求。** |
+| **步骤 5 · 隐私收口 & 重启恢复脚本** | 仅在小米/HyperOS 固件上关闭后台 WLAN 随时扫描、弱网自动切换、个性化广告与日志上报，并在 `/data/adb/hyperos_privacy_wizard/restore_privacy.sh` 原子部署可校验恢复脚本。 | **不修改无线调试策略；不盲目回放第三方 `rules*.restore`**；恢复脚本仅在存在步骤 3 授权记录 `afwall_tx.meta` 且双 XML 哈希一致时触发 AFWall+ 原生恢复。 |
 
 ---
 
 ## 安全与隐私承诺
 
-- **真正纯离线 + 零联网权限**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`（GitHub Actions 对打包后的真实 APK 执行 `aapt2 dump permissions` 强断言），且整个 Root Shell 执行路径中**不包含任何 `ping` 或外网探测命令**。
-- **按快照精准回滚**：每次首次修改前先将原状态落盘至 `/data/adb/hyperos_privacy_wizard/snapshot.properties`；点击 **「回滚」** 仅还原经由本向导改动过的包、系统开关、AFWall+ 备份文件与仅由本向导挂载的内存 Hosts（不误伤第三方配置）。
-- **自动化回归单测**：`PrivacySafetyTest` 覆盖多用户 `UID 1000` 硬拦截、跨用户串 UID 拒绝、共享 UID 冲突检测、AFWall+ 白名单反转拒绝、畸形 XML/实体转义与 Tether 列表清洗、Hosts 注释与非回环 IP 解析，以及恢复脚本零盲目回放/零外联/零调试弱化断言。
+- **真正纯离线 + 零联网权限**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`（GitHub Actions 对打包后的真实 APK 执行 `aapt2 dump permissions` 强断言与签名指纹比对），且整个 Root Shell 执行路径中**不包含任何 `ping` 或外网探测命令**。
+- **版本化事务快照与防漂移回滚**：首次修改前先将受白名单约束的原状态以 `VERSION=2` 格式写入 `/data/adb/hyperos_privacy_wizard/snapshot_v2.txt` 并做 SHA-256 回读确认，快照失败即中止修改；点击 **「回滚」** 仅还原经由本向导修改且事后未被手动覆写的配置，仅在 `BOOT_ID` / `MOUNT_ID` / `DEV_INO` 三项匹配时卸载内存 Hosts，任意项失败均保留完整备份证据。
+- **自动化安全回归单测**：`PrivacySafetyTest`（11 项单测）覆盖多用户 `UID 1000` 硬拦截、UID 重复/畸形/共享冲突检测、AFWall+ 白名单/缺失/空白/重复/错类型 `BlockMode` 及多配置模式拒绝、`iptables`/`ip6tables` 双栈挂钩与 UID 区间越界解析、大文件流截断拦截、Hosts 非回环冲突检测、`VERSION=2` 快照白名单校验以及恢复脚本安全约束断言。
+- **说明**：上方架构插画用于展示三层纵深防护模型，其中第三层标注的 7 个补漏域由用户通过向导「复制 7 域」按钮手动粘入 AdAway 阻止列表持久化，本应用绝不直接修改 AdAway 数据库。
 
 ---
 

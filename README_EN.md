@@ -20,15 +20,16 @@ Built for users who already have Root access (**KernelSU / Magisk / APatch**, pe
 
 ## Security & Audit Highlights (`v1.1.0`)
 
-- **Strict Zero-Network Guarantee**: Does not declare `android.permission.INTERNET` (asserted on the packaged APK via `aapt2 dump permissions` in CI) and performs **zero** external network probes (no `ping` / DNS lookups even from Root shells).
-- **Safe AFWall+ Dual-File XML DOM Integration**:
-  - Force-stops AFWall+ before snapshotting/backing up; fails closed on read/parse/backup errors.
-  - Parses and writes real XML DOM to both upstream files (`AFWallPrefs.xml` for profile blacklist & UIDs; `dev.ukanth.ufirewall_preferences.xml` for IPv6/VPN/LAN/Roaming/activeRules).
-  - Refuses to invert existing `whitelist` policies, rejects shared-UID conflicts, rejects cross-user UID leaks, and scrubs protected system UIDs (`UID 1000`, `99901000`, `<10000`) across all UID lists including tether and Tor.
-- **Zero AdAway Database Corruption Risk**: Never modifies AdAway's SQLite `app.db` or discards WAL/SHM journals. Manages pure-memory `/data/adb/hosts/hosts` bind-mounting with mount-ownership tracking and provides 1-tap clipboard copy of the 7 extra telemetry domains for safe import inside AdAway.
-- **Hardened Reboot Recovery & Scoped Rollback**:
-  - Recovery script lives at `/data/adb/hyperos_privacy_wizard/restore_privacy.sh`, is verified for `root:root` ownership and exact SHA-256 before execution, never blindly replays third-party `rules*.restore` files, and never weakens wireless ADB settings.
-  - Pre-change state is recorded in `/data/adb/hyperos_privacy_wizard/snapshot.properties`; rollback restores only items recorded as modified by this wizard and only unmounts `/system/etc/hosts` when the mount marker confirms ownership.
+- **Strict Zero-Network & Release Identity Guarantee**: Does not declare `android.permission.INTERNET` (asserted on packaged APKs via `aapt2 dump permissions` in CI), performs **zero** external network probes (no `ping` / DNS lookups even from Root shells), and CI release jobs verify both signer certificate SHA-256 fingerprint and tag-to-`versionName` parity.
+- **Transactional AFWall+ Dual-File XML DOM Integration**:
+  - Verifies AFWall+ directory non-symlink ancestry and exact package UID ownership, refuses unresolved Android SharedPreferences `.bak` recovery files, and force-stops AFWall+ before reading/backing up.
+  - Parses and writes real XML DOM to both upstream files (`AFWallPrefs.xml` for profile blacklist & UIDs; `dev.ukanth.ufirewall_preferences.xml` for IPv6/VPN/LAN/Roaming/activeRules) via a root-only `0700` staging directory with compensating rollback on partial failure.
+  - Refuses to convert `whitelist`, missing/blank/duplicate/wrong-type `BlockMode` (AFWall+ defaults missing mode to whitelist), or multi-profile (`enableMultiProfile=true`) setups; rejects duplicate/malformed/shared-UID conflicts; scrubs protected system UIDs (`<10000` and `appId == 1000` across all users) across all 7 UID lists.
+  - Verifies live IPv4 and IPv6 `iptables -S` / `ip6tables -S` via a pure-Kotlin rule parser covering direct/conditional `OUTPUT -j afwall` hooks, exact selected UIDs, and single/range protected-UID overlap detection.
+- **Zero-Truncation Memory Hosts & Zero AdAway DB Risk**: Never routes large hosts files through bounded shell stdout and never modifies AdAway's SQLite `app.db`. Inspects, validates (blocking protected-domain or non-blocking-IP conflicts pre-mutation), and appends missing domains directly on-device, records `BOOT_ID` + `MOUNT_ID` + `DEV_INO` ownership metadata with compensating `umount` on failure, and provides 1-tap clipboard copy of the 7 extra telemetry domains for manual import into AdAway.
+- **Authorized Reboot Recovery & Drift-Aware Rollback**:
+  - Recovery script lives at `/data/adb/hyperos_privacy_wizard/restore_privacy.sh`, is installed atomically, verified (`root:root`, non-symlink, exact SHA-256) inside the same root shell before execution, never blindly replays `rules*.restore`, only triggers AFWall+ boot reload when `/data/adb/hyperos_privacy_wizard/afwall_tx.meta` matches current config hashes, and never weakens wireless ADB settings.
+  - Pre-change state is persisted to allowlisted `VERSION=2` `/data/adb/hyperos_privacy_wizard/snapshot_v2.txt` with SHA-256 read-back before any mutation; rollback refuses to overwrite files modified externally since the wizard ran and retains all backups unless every item reconciles cleanly.
 - **No Exploits Bundled**: Strictly a post-Root configuration wizard; contains no rooting exploits or third-party APKs.
 
 ---

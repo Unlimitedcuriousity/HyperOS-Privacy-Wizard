@@ -232,7 +232,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { viewModel.executeStep1LockOta() },
-                            enabled = !ui.isBusy,
+                            enabled = !ui.isBusy && d.isXiaomiRom == true,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -330,10 +330,11 @@ fun WizardScreen(viewModel: WizardViewModel) {
                             }
                         }
                     }
+                    val selectedInstalled = installed.filter { it.selected }
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { viewModel.executeStep2Disable() },
-                        enabled = !ui.isBusy && installed.isNotEmpty(),
+                        enabled = !ui.isBusy && selectedInstalled.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -346,12 +347,13 @@ fun WizardScreen(viewModel: WizardViewModel) {
             item {
                 val fw = ui.firewall
                 val fwOk = fw.isDualStackActiveAndSafe
-                val isWhitelistBlocked = fw.blockMode.isNotBlank() && fw.blockMode != "blacklist"
+                val isWhitelistBlocked = (fw.blockMode.isNotBlank() && fw.blockMode != "blacklist") || fw.multiProfileEnabled
                 WizardStepCard(
                     stepNumber = 3,
                     title = "AFWall+ 动态 UID 精准断网",
-                    subtitle = "实时重查本机 UID，强制禁碰 UID 1000 且不反转白名单",
+                    subtitle = "实时重查本机 UID，强制禁碰系统 UID 且不反转白名单",
                     badgeText = when {
+                        fw.multiProfileEnabled -> "多配置保护"
                         isWhitelistBlocked -> "白名单保护"
                         fwOk -> "双栈生效"
                         !fw.afwallInstalled -> "未装 AFWall+"
@@ -359,25 +361,28 @@ fun WizardScreen(viewModel: WizardViewModel) {
                         else -> "待配置"
                     },
                     badgeDone = fwOk,
-                    badgeWarn = isWhitelistBlocked || (fw.uid1000RuleCount ?: 0) > 0,
+                    badgeWarn = isWhitelistBlocked || (fw.protectedUidViolations ?: 0) > 0,
                     expanded = ui.expandedStep == 3,
                     onToggle = { viewModel.selectStep(3) }
                 ) {
                     WarningBox(
-                        if (isWhitelistBlocked) {
-                            "检测到 AFWall+ 当前处于「${fw.blockMode}」模式，本向导已自动禁止覆写以防反向断网。如需使用黑名单方案，请先在 AFWall+ 手动切为黑名单并清空旧列表。"
-                        } else {
-                            "安全硬红线：写入前实时按包名解析本机 UID 并校验共享 UID，代码层强制排除 UID 1000；若常用某输入法在线语音转文字请取消勾选；写入后可点右侧 AFWall+ 确认菜单显示「禁用防火墙」并长按设小米省电为「无限制」。"
+                        when {
+                            fw.multiProfileEnabled -> "检测到 AFWall+ 开启了多配置文件模式（enableMultiProfile=true），已中止覆写以防改错当前生效配置。"
+                            isWhitelistBlocked -> "检测到 AFWall+ 当前处于「${fw.blockMode}」模式，本向导已自动禁止覆写以防反向断网。如需使用黑名单方案，请先在 AFWall+ 手动切为黑名单并清空旧列表。"
+                            else -> "安全硬红线：写入前实时按包名解析本机 UID 并校验共享 UID，代码层强制排除全部 <10000 及 UID 1000 系统身份；若常用某输入法在线语音转文字请取消勾选；写入后可点右侧 AFWall+ 确认菜单显示「禁用防火墙」并设省电为「无限制」。"
                         }
                     )
                     Spacer(Modifier.height(8.dp))
                     InfoRow("AFWall+ 状态", if (fw.afwallInstalled) "已安装（模式：${fw.blockMode.ifBlank { "未初始化" }}）" else "未安装，请先安装并打开一次")
                     InfoRow(
                         "双栈规则核验",
-                        "IPv4 ${fw.ipv4RuleCount ?: "未知"}(hook=${fw.ipv4OutputHook ?: "?"}) · IPv6 ${fw.ipv6RuleCount ?: "未知"}(hook=${fw.ipv6OutputHook ?: "?"}) · UID1000=${fw.uid1000RuleCount ?: "未知"}"
+                        "IPv4 ${fw.ipv4RuleCount ?: "未知"}(hook=${fw.ipv4OutputHook ?: "?"}) · IPv6 ${fw.ipv6RuleCount ?: "未知"}(hook=${fw.ipv6OutputHook ?: "?"}) · 系统UID违规=${fw.protectedUidViolations ?: "未知"}"
                     )
                     fw.profileXmlError?.let { err ->
                         InfoRow("配置文件诊断", "异常：$err")
+                    }
+                    fw.uidInventoryError?.let { err ->
+                        InfoRow("UID 清单诊断", "异常：$err")
                     }
                     Spacer(Modifier.height(6.dp))
 
@@ -438,11 +443,12 @@ fun WizardScreen(viewModel: WizardViewModel) {
                         }
                     }
 
+                    val selectedTargets = installedTargets.filter { it.selected }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { viewModel.executeStep3Firewall() },
-                            enabled = !ui.isBusy && fw.afwallInstalled && installedTargets.isNotEmpty() && !isWhitelistBlocked,
+                            enabled = !ui.isBusy && fw.afwallInstalled && selectedTargets.isNotEmpty() && !isWhitelistBlocked && fw.uidInventoryError == null,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -463,20 +469,21 @@ fun WizardScreen(viewModel: WizardViewModel) {
             // Step 4: Pure-Memory Hosts Mount + Copy 7 Domains for AdAway (Zero DB corruption risk!)
             item {
                 val h = ui.hosts
-                val hostsOk = h.isMemoryMounted == true &&
-                    h.missingExtraDomains?.isEmpty() == true &&
-                    h.blockedProtectedDomains?.isEmpty() == true
+                val hostsOk = h.isCleanAndMounted
+                val hasHostConflict = h.conflictingDomains?.isNotEmpty() == true || h.blockedProtectedDomains?.isNotEmpty() == true
                 WizardStepCard(
                     stepNumber = 4,
                     title = "AdAway 补 7 域 & 内存 Hosts",
-                    subtitle = "纯内存 mount --bind 挂载，不改 AdAway 数据库零毁库风险",
+                    subtitle = "设备端零截断纯内存挂载，不改 AdAway 数据库零毁库风险",
                     badgeText = when {
                         !ui.device.hasRoot -> "需 Root"
+                        hasHostConflict -> "存在冲突"
                         hostsOk -> "${h.hostsLineCount ?: "?"} 行生效"
                         h.missingExtraDomains == null -> "未知"
                         else -> "缺 ${h.missingExtraDomains.size} 域"
                     },
                     badgeDone = hostsOk,
+                    badgeWarn = hasHostConflict,
                     expanded = ui.expandedStep == 4,
                     onToggle = { viewModel.selectStep(4) }
                 ) {
@@ -507,6 +514,12 @@ fun WizardScreen(viewModel: WizardViewModel) {
                             else -> "警告：误拦了 ${bp.joinToString(", ")}"
                         }
                     )
+                    h.conflictingDomains?.takeIf { it.isNotEmpty() }?.let { conflicts ->
+                        InfoRow(
+                            "非回环冲突映射",
+                            conflicts.entries.joinToString("；") { (dom, ips) -> "$dom -> ${ips.joinToString(",")}" }
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { viewModel.executeStep4Hosts() },
@@ -589,7 +602,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { viewModel.executeStep5PrivacyAndScript() },
-                        enabled = !ui.isBusy,
+                        enabled = !ui.isBusy && d.isXiaomiRom == true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -674,7 +687,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
             title = { Text("按快照回滚本向导改动？") },
             text = {
                 Text(
-                    "仅按执行前记录的快照还原经由本向导修改过的项：重新启用被本向导禁用的组件、还原修改过的 OTA/WLAN/广告设置原值、还原 AFWall+ 备份文件、卸载仅由本向导创建的内存 Hosts 挂载并清理恢复脚本。第三方手动改动或 AdAway 自身数据不会被触碰。",
+                    "仅按版本化快照还原经由本向导修改过的项：重新启用被本向导禁用的组件、还原修改过的 OTA/WLAN/广告设置原值、在哈希未漂移时还原 AFWall+ 与 Hosts 备份、仅当启动 ID / 挂载 ID / 节点三项一致时卸载内存 Hosts 挂载。若任一项失败或检测到手动改动，将自动保留全部备份证据。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
