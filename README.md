@@ -2,6 +2,10 @@
 
 [English](README_EN.md) | 简体中文
 
+<p align="center">
+  <img src="docs/assets/geek_01_hero.png" width="820" alt="HyperOS Privacy Wizard v1.1.0 概览" />
+</p>
+
 一款**纯离线、零联网权限、免 LSPosed、不改写 `/system` 只读分区**的小米 / 红米 / POCO（HyperOS / MIUI）三层去遥测与隐私加固分步向导 App。
 
 专为**已具备 Root 环境（KernelSU / Magisk / APatch，永久或临时 Root 均可）**但不想折腾 Xposed 框架、不敢乱删系统分区、又受不了国行遥测与装包校验的用户打造——按界面 **1 → 2 → 3 → 4 → 5** 逐个点按钮即可闭环，支持**全套验收**与**按快照精准回滚**。
@@ -32,9 +36,7 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 ## 三层纵深架构与核心特性
 
 <p align="center">
-  <img src="docs/assets/layer_01_app.png" width="260" alt="第一层：应用层禁用与双开补刀" />
-  <img src="docs/assets/layer_02_firewall.png" width="260" alt="第二层：AFWall+ 动态 UID 防火墙" />
-  <img src="docs/assets/layer_03_hosts.png" width="260" alt="第三层：AdAway 内存 Hosts 拦截" />
+  <img src="docs/assets/geek_02_architecture.png" width="820" alt="应用层、内核防火墙、纯内存解析三层协同架构" />
 </p>
 
 | 步骤 | 核心动作 | 安全护栏与细节 |
@@ -49,10 +51,17 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 
 ## 安全与隐私承诺
 
+<p align="center">
+  <img src="docs/assets/geek_03_invariants.png" width="820" alt="可复现构建与运行期安全不变量" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/geek_04_audit_diff.png" width="820" alt="开源前两轮只读安全审计闭环对比" />
+</p>
+
 - **真正纯离线 + 零联网权限**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`（GitHub Actions 对打包后的真实 APK 执行 `aapt2 dump permissions` 强断言与签名指纹比对），且整个 Root Shell 执行路径中**不包含任何 `ping` 或外网探测命令**。
 - **版本化事务快照与防漂移回滚**：首次修改前先将受白名单约束的原状态以 `VERSION=2` 格式写入 `/data/adb/hyperos_privacy_wizard/snapshot_v2.txt` 并做 SHA-256 回读确认，快照失败即中止修改；点击 **「回滚」** 仅还原经由本向导修改且事后未被手动覆写的配置，仅在 `BOOT_ID` / `MOUNT_ID` / `DEV_INO` 三项匹配时卸载内存 Hosts，任意项失败均保留完整备份证据。
 - **自动化安全回归单测**：`PrivacySafetyTest`（11 项单测）覆盖多用户 `UID 1000` 硬拦截、UID 重复/畸形/共享冲突检测、AFWall+ 白名单/缺失/空白/重复/错类型 `BlockMode` 及多配置模式拒绝、`iptables`/`ip6tables` 双栈挂钩与 UID 区间越界解析、大文件流截断拦截、Hosts 非回环冲突检测、`VERSION=2` 快照白名单校验以及恢复脚本安全约束断言。
-- **说明**：上方架构插画用于展示三层纵深防护模型，其中第三层标注的 7 个补漏域由用户通过向导「复制 7 域」按钮手动粘入 AdAway 阻止列表持久化，本应用绝不直接修改 AdAway 数据库。
 
 ---
 

@@ -2,6 +2,10 @@
 
 English | [简体中文](README.md)
 
+<p align="center">
+  <img src="docs/assets/geek_01_hero.png" width="820" alt="HyperOS Privacy Wizard v1.1.0 Overview" />
+</p>
+
 A **100% offline, zero-`INTERNET`-permission, no-LSPosed, read-only-`/system`-safe** step-by-step Android privacy hardening wizard for rooted Xiaomi / Redmi / POCO devices running HyperOS or MIUI.
 
 Built for users who already have Root access (**KernelSU / Magisk / APatch**, permanent or temporary Root) and want a clean, auditable, 5-step hardening flow—complete with **Dual-App (`User 999`) telemetry cleanup**, **live per-device UID resolution**, **hardcoded `UID 1000` & whitelist protection**, **pure-memory `mount --bind` hosts**, **SHA-256 verified reboot recovery**, and **snapshot-scoped rollback**.
@@ -19,6 +23,14 @@ Built for users who already have Root access (**KernelSU / Magisk / APatch**, pe
 ---
 
 ## Security & Audit Highlights (`v1.1.0`)
+
+<p align="center">
+  <img src="docs/assets/geek_02_architecture.png" width="820" alt="Three-Layer Defense Architecture" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/geek_03_invariants.png" width="820" alt="Verifiable Build and Runtime Invariants" />
+</p>
 
 - **Strict Zero-Network & Release Identity Guarantee**: Does not declare `android.permission.INTERNET` (asserted on packaged APKs via `aapt2 dump permissions` in CI), performs **zero** external network probes (no `ping` / DNS lookups even from Root shells), and CI release jobs verify both signer certificate SHA-256 fingerprint and tag-to-`versionName` parity.
 - **Transactional AFWall+ Dual-File XML DOM Integration**:
