@@ -4,7 +4,7 @@ English | [简体中文](README.md)
 
 A **100% offline, zero-`INTERNET`-permission, no-LSPosed, read-only-`/system`-safe** step-by-step Android privacy hardening wizard for rooted Xiaomi / Redmi / POCO devices running HyperOS or MIUI.
 
-Built for users who already have Root access (**KernelSU / Magisk / APatch**, permanent or temporary jailbreak-mode Root) and want a clean, auditable, 1-tap 5-step hardening flow—complete with **Dual-App (`User 999`) telemetry cleanup**, **dynamic per-device UID resolution**, **hardcoded `UID 1000` protection**, **pure-memory `mount --bind` hosts**, **3-second reboot recovery**, and **1-click full rollback**.
+Built for users who already have Root access (**KernelSU / Magisk / APatch**, permanent or temporary Root) and want a clean, auditable, 5-step hardening flow—complete with **Dual-App (`User 999`) telemetry cleanup**, **live per-device UID resolution**, **hardcoded `UID 1000` & whitelist protection**, **pure-memory `mount --bind` hosts**, **SHA-256 verified reboot recovery**, and **snapshot-scoped rollback**.
 
 ---
 
@@ -18,23 +18,18 @@ Built for users who already have Root access (**KernelSU / Magisk / APatch**, pe
 
 ---
 
-## Why HyperOS Privacy Wizard?
+## Security & Audit Highlights (`v1.1.0`)
 
-Most existing Xiaomi debloat tools only execute `pm uninstall/disable --user 0`, or require unlocking the bootloader + installing LSPosed. In real-world HyperOS hardening, four critical gaps remain:
-
-1. **Dual-App (`XSpace / User 999`) Leakage**: Disabling `com.miui.analytics` on `User 0` leaves a live instance running inside `User 999` whenever Dual Apps are enabled.
-2. **Per-Device UID Mismatch & `UID 1000` Brick Risk**: App UIDs differ across phones and ROM versions, and blocking shared system **`UID 1000`** breaks system networking. This app resolves real UIDs dynamically by package name and hard-blocks any attempt to touch `UID 1000` (including multi-user mappings like `99901000`) or any UID `< 10000`.
-3. **Read-Only `/system` (`erofs`) Hosts Mounting**: Performs pure-memory `mount --bind /data/adb/hosts/hosts /system/etc/hosts` without touching read-only system partitions, and persists 7 extra telemetry domains into AdAway's SQLite user list via Android's native `SQLiteDatabase`.
-4. **Temporary-Root Reboot Recovery**: Generates a phone-generic `/data/adb/restore_privacy.sh` script plus a top-bar **3s Quick Restore** button so temporary-Root users can restore memory hosts, AFWall+ IPv4/IPv6 rules, and wireless ADB in one tap after a reboot.
-
----
-
-## Security & Audit Guarantees
-
-- **Zero Network Permission**: Does **not** declare `android.permission.INTERNET` in `AndroidManifest.xml` (enforced in GitHub Actions CI and verifiable via `aapt2 dump permissions`).
+- **Strict Zero-Network Guarantee**: Does not declare `android.permission.INTERNET` (asserted on the packaged APK via `aapt2 dump permissions` in CI) and performs **zero** external network probes (no `ping` / DNS lookups even from Root shells).
+- **Safe AFWall+ Dual-File XML DOM Integration**:
+  - Force-stops AFWall+ before snapshotting/backing up; fails closed on read/parse/backup errors.
+  - Parses and writes real XML DOM to both upstream files (`AFWallPrefs.xml` for profile blacklist & UIDs; `dev.ukanth.ufirewall_preferences.xml` for IPv6/VPN/LAN/Roaming/activeRules).
+  - Refuses to invert existing `whitelist` policies, rejects shared-UID conflicts, rejects cross-user UID leaks, and scrubs protected system UIDs (`UID 1000`, `99901000`, `<10000`) across all UID lists including tether and Tor.
+- **Zero AdAway Database Corruption Risk**: Never modifies AdAway's SQLite `app.db` or discards WAL/SHM journals. Manages pure-memory `/data/adb/hosts/hosts` bind-mounting with mount-ownership tracking and provides 1-tap clipboard copy of the 7 extra telemetry domains for safe import inside AdAway.
+- **Hardened Reboot Recovery & Scoped Rollback**:
+  - Recovery script lives at `/data/adb/hyperos_privacy_wizard/restore_privacy.sh`, is verified for `root:root` ownership and exact SHA-256 before execution, never blindly replays third-party `rules*.restore` files, and never weakens wireless ADB settings.
+  - Pre-change state is recorded in `/data/adb/hyperos_privacy_wizard/snapshot.properties`; rollback restores only items recorded as modified by this wizard and only unmounts `/system/etc/hosts` when the mount marker confirms ownership.
 - **No Exploits Bundled**: Strictly a post-Root configuration wizard; contains no rooting exploits or third-party APKs.
-- **Full Rollback**: Backs up `AFWallPrefs.xml` before modification and provides a confirmed 1-click rollback for disabled packages, firewall backup, memory hosts mount, and WLAN settings.
-- **Unit-Tested Guardrails**: `PrivacySafetyTest` verifies multi-user `UID 1000` filtering, `User 999` UID normalization, idempotent `AFWallPrefs.xml` merging, and protected Xiaomi cloud domain preservation (`account.xiaomi.com`, `i.mi.com`, `api.io.mi.com`).
 
 ---
 
@@ -48,7 +43,7 @@ Install from their official upstream repositories before running Steps 3–5:
 
 ---
 
-## Build From Source
+## Build & Verify From Source
 
 Requires JDK 17 & Android SDK (`compileSdk 36`, `minSdk 26`):
 

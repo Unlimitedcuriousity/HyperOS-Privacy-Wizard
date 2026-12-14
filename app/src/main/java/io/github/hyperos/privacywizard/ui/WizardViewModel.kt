@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class WizardUiState(
     val isBusy: Boolean = false,
@@ -34,6 +36,7 @@ data class WizardUiState(
 
 class WizardViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = PrivacyEngine(application)
+    private val opMutex = Mutex()
     private val _ui = MutableStateFlow(WizardUiState())
     val ui: StateFlow<WizardUiState> = _ui.asStateFlow()
 
@@ -46,6 +49,7 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleTelemetryPkg(packageName: String) {
+        if (_ui.value.isBusy) return
         _ui.update { state ->
             state.copy(
                 telemetryPkgs = state.telemetryPkgs.map {
@@ -56,6 +60,7 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleFirewallTarget(packageName: String) {
+        if (_ui.value.isBusy) return
         _ui.update { state ->
             state.copy(
                 firewall = state.firewall.copy(
@@ -83,102 +88,129 @@ class WizardViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update { it.copy(bannerMessage = null) }
     }
 
-    fun refreshAll(silent: Boolean = false) {
+    fun refreshAll() {
         viewModelScope.launch {
-            if (!silent) {
+            if (!opMutex.tryLock()) return@launch
+            try {
                 _ui.update { it.copy(isBusy = true, busyLabel = "正在只读体检本机环境...") }
-            }
-            val prevPkgSel = _ui.value.telemetryPkgs.associate { it.spec.packageName to it.selected }
-            val prevFwSel = _ui.value.firewall.targets.associate { it.spec.packageName to it.selected }
-
-            val (dev, pkgs, fwHosts) = engine.runFullScan()
-            val (fw, hosts) = fwHosts
-
-            val mergedPkgs = pkgs.map { item ->
-                val kept = prevPkgSel[item.spec.packageName]
-                if (kept != null && (item.installedU0 || item.installedU999)) item.copy(selected = kept) else item
-            }
-            val mergedFwTargets: List<FirewallTargetStatus> = fw.targets.map { item ->
-                val kept = prevFwSel[item.spec.packageName]
-                if (kept != null && item.isInstalled) item.copy(selected = kept) else item
-            }
-
-            _ui.update {
-                it.copy(
-                    isBusy = false,
-                    busyLabel = "",
-                    device = dev,
-                    telemetryPkgs = mergedPkgs,
-                    firewall = fw.copy(targets = mergedFwTargets),
-                    hosts = hosts
-                )
+                refreshInternal()
+            } catch (e: Exception) {
+                _ui.update { it.copy(bannerMessage = "体检异常：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyLabel = "") }
+                opMutex.unlock()
             }
         }
     }
 
-    fun executeStep1LockOta() = runAction("正在锁死自动 OTA...") {
+    /**
+     * 必须在持有 opMutex 时调用，保证绝不与任何写操作并发覆写状态（修复 P1-14）。
+     */
+    private suspend fun refreshInternal() {
+        val prevPkgSel = _ui.value.telemetryPkgs.associate { it.spec.packageName to it.selected }
+        val prevFwSel = _ui.value.firewall.targets.associate { it.spec.packageName to it.selected }
+
+        val (dev, pkgs, fwHosts) = engine.runFullScan()
+        val (fw, hosts) = fwHosts
+
+        val mergedPkgs = pkgs.map { item ->
+            val present = item.installedU0 == true || item.installedU999 == true
+            val kept = prevPkgSel[item.spec.packageName]
+            if (kept != null && present) item.copy(selected = kept) else item
+        }
+        val mergedFwTargets: List<FirewallTargetStatus> = fw.targets.map { item ->
+            val kept = prevFwSel[item.spec.packageName]
+            if (kept != null && item.isInstalled) item.copy(selected = kept) else item
+        }
+
+        _ui.update {
+            it.copy(
+                device = dev,
+                telemetryPkgs = mergedPkgs,
+                firewall = fw.copy(targets = mergedFwTargets),
+                hosts = hosts
+            )
+        }
+    }
+
+    fun executeStep1LockOta() = runSerializedAction("正在锁死自动 OTA...") {
         val log = engine.lockAutoOta()
         appendLog(log, advanceToStep = if (log.ok) 2 else null)
     }
 
-    fun executeStep2Disable() = runAction("正在禁用遥测组件并扫描双开空间...") {
+    fun executeStep2Disable() = runSerializedAction("正在禁用遥测组件并扫描双开空间...") {
         val selected = _ui.value.telemetryPkgs
-            .filter { it.selected && (it.installedU0 || it.installedU999) }
+            .filter { it.selected && (it.installedU0 == true || it.installedU999 == true) }
             .map { it.spec.packageName }
-        val log = engine.disableSelectedTelemetry(selected, _ui.value.device.hasUser999)
+        val log = engine.disableSelectedTelemetry(selected, _ui.value.device.hasUser999 == true)
         appendLog(log, advanceToStep = if (log.ok) 3 else null)
     }
 
-    fun executeStep3Firewall() = runAction("正在动态写入 AFWall+ 双栈黑名单...") {
-        val uids = _ui.value.firewall.targets
+    fun executeStep3Firewall() = runSerializedAction("正在实时重查 UID 并写入 AFWall+...") {
+        val selectedPkgs = _ui.value.firewall.targets
             .filter { it.selected && it.isInstalled }
-            .flatMap { it.allSafeUids }
-        val log = engine.applyAfwallBlacklist(uids)
+            .map { it.spec.packageName }
+        val log = engine.applyAfwallBlacklist(selectedPkgs, _ui.value.device.hasUser999 == true)
         appendLog(log, advanceToStep = if (log.ok) 4 else null)
     }
 
-    fun executeStep4Hosts() = runAction("正在补漏 7 域并纯内存挂载 Hosts...") {
-        val log = engine.applyHostsAndExtraDomains()
+    fun executeStep4Hosts() = runSerializedAction("正在补漏 7 域并纯内存挂载 Hosts...") {
+        val log = engine.applyHostsMemoryMount()
         appendLog(log, advanceToStep = if (log.ok) 5 else null)
     }
 
-    fun executeStep5PrivacyAndScript() = runAction("正在收紧隐私开关并生成恢复脚本...") {
+    fun executeStep5PrivacyAndScript() = runSerializedAction("正在收紧隐私开关并部署恢复脚本...") {
         val log = engine.applyPrivacySwitchesAndRestoreScript()
         appendLog(log, advanceToStep = null)
     }
 
-    fun executeQuickRestoreAfterReboot() = runAction("正在执行 3 秒一键恢复...") {
+    fun executeQuickRestoreAfterReboot() = runSerializedAction("正在校验并执行重启恢复脚本...") {
         val log = engine.runRestoreScriptNow()
         appendLog(log, advanceToStep = null)
     }
 
     fun executeFullVerification() {
         viewModelScope.launch {
-            _ui.update { it.copy(isBusy = true, busyLabel = "正在执行全链路只读验收...") }
-            val items = engine.runFullVerification()
-            _ui.update { it.copy(isBusy = false, busyLabel = "", verificationItems = items) }
-            refreshAll(silent = true)
+            if (!opMutex.tryLock()) return@launch
+            try {
+                _ui.update { it.copy(isBusy = true, busyLabel = "正在执行全链路只读验收...") }
+                val items = engine.runFullVerification()
+                refreshInternal()
+                _ui.update { it.copy(verificationItems = items) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(bannerMessage = "验收异常：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyLabel = "") }
+                opMutex.unlock()
+            }
         }
     }
 
     fun executeRollbackAll() {
         _ui.update { it.copy(showRollbackDialog = false) }
-        runAction("正在一键回滚全部修改...") {
+        runSerializedAction("正在按快照回滚本向导改动...") {
             val log = engine.rollbackAll()
-            appendLog(log, advanceToStep = 1)
+            appendLog(log, advanceToStep = if (log.ok) 1 else null)
         }
     }
 
-    private fun runAction(label: String, block: suspend () -> Unit) {
+    private fun runSerializedAction(label: String, block: suspend () -> Unit) {
         if (!_ui.value.device.hasRoot) {
             _ui.update { it.copy(bannerMessage = "未检测到 Root 权限：请先在 KernelSU / Magisk 为「小米隐私向导」授予超级用户权限，再点右上角刷新。") }
             return
         }
         viewModelScope.launch {
-            _ui.update { it.copy(isBusy = true, busyLabel = label, bannerMessage = null) }
-            block()
-            refreshAll(silent = true)
-            _ui.update { it.copy(isBusy = false, busyLabel = "") }
+            if (!opMutex.tryLock()) return@launch
+            try {
+                _ui.update { it.copy(isBusy = true, busyLabel = label, bannerMessage = null) }
+                block()
+                refreshInternal()
+            } catch (e: Exception) {
+                _ui.update { it.copy(bannerMessage = "执行异常：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyLabel = "") }
+                opMutex.unlock()
+            }
         }
     }
 

@@ -4,7 +4,7 @@
 
 一款**纯离线、零联网权限、免 LSPosed、不改写 `/system` 只读分区**的小米 / 红米 / POCO（HyperOS / MIUI）三层去遥测与隐私加固分步向导 App。
 
-专为**已具备 Root 环境（KernelSU / Magisk / APatch，永久或临时 Root 均可）**但不想折腾 Xposed 框架、不敢乱删系统分区、又受不了国行遥测与装包校验的用户打造——按界面 **1 → 2 → 3 → 4 → 5** 逐个点按钮即可闭环，支持**一键全套验收**与**一键全部回滚**。
+专为**已具备 Root 环境（KernelSU / Magisk / APatch，永久或临时 Root 均可）**但不想折腾 Xposed 框架、不敢乱删系统分区、又受不了国行遥测与装包校验的用户打造——按界面 **1 → 2 → 3 → 4 → 5** 逐个点按钮即可闭环，支持**全套验收**与**按快照精准回滚**。
 
 ---
 
@@ -13,11 +13,9 @@
 GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSPosed 模块，但在真实使用 HyperOS（尤其是免解 BL 的临时 Root 或极简 KernelSU 环境）时，依然存在四个核心痛点：
 
 1. **只禁机主空间不够**：常规精简只跑 `--user 0`，但只要开过应用双开（`XSpace / User 999`），里面的 `com.miui.analytics` 依然会作为活体进程常驻后台（实测偷吃 `120 MB+` 内存）。
-2. **不同机型 UID 各不相同**：很多教程直接给出固定 UID 让用户去 AFWall+ 封禁，不同手机或不同系统版本极易封错软件；更危险的是手机管家与数十个核心服务共享 **`UID 1000`**，误封即全机断网。
+2. **不同机型 UID 各不相同且容易误封系统**：不同手机或不同系统版本的 App UID 不同；更危险的是手机管家与数十个核心服务共享 **`UID 1000`**，误封即全机断网；若原有 AFWall+ 处于白名单模式，强行切黑名单还会反向封禁常用软件。
 3. **只读 `/system` 分区无法直接写 Hosts**：在现代 `erofs` 只读分区（尤其未解 BL 环境）下，直接开 AdAway 往往报错无法写入 `/system/etc/hosts`，必须先通过纯内存 `mount --bind` 映射可写文件。
-4. **临时 Root 怕意外重启失忆**：重启后虽然禁用包与系统开关不会丢，但内存 Hosts 挂载、`iptables` 规则和无线调试开关会失效，手动重配极其繁琐。
-
-**小米隐私向导**把整套实测踩坑经验封装成了 5 步图形化向导 + 强安全护栏。
+4. **临时 Root 怕意外重启失忆**：重启后虽然禁用包与系统开关不会丢，但内存 Hosts 挂载和 `iptables` 规则会失效，手动重配极其繁琐。
 
 ---
 
@@ -41,20 +39,19 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 
 | 步骤 | 核心动作 | 安全护栏与细节 |
 | :--- | :--- | :--- |
-| **步骤 1 · 设备体检 & 锁 OTA** | 读取机型、HyperOS 版本、双开空间状态、挂起 OTA 与配套软件状态；一键锁死自动下载与智能更新。 | 保留 `com.android.updater` 核心包不禁用，防止系统设置异常。 |
-| **步骤 2 · 应用层禁用 + 双开补刀** | 动态扫描本机已安装的 7 大遥测/广告组件（`analytics` / `systemAdSolution` / `bugreport` / `misightservice` / `hybrid` / `xiaomi.ab` / `systemhelper`）并停用。 | **自动检测并补刀 `User 999` 双开空间漏网 `analytics`**；仅用 `pm disable-user`，跨重启保留且随时可一键还原。 |
-| **步骤 3 · AFWall+ 动态 UID 断网** | 实时解析 `pm list packages -U` 获取本机真实的系统组件与已装输入法 UID（含双开对应 UID），自动备份并合并写入 `AFWallPrefs.xml`（黑名单 + IPv4/IPv6/VPN/LAN/漫游）。 | **代码层写死过滤 `UID 1000`（含多用户映射如 `99901000`）及所有 `<10000` 底层 UID**；输入法支持自由取消勾选（保留在线语音需求）。 |
-| **步骤 4 · AdAway 补 7 域 & 内存挂载** | 纯内存 `mount --bind /data/adb/hosts/hosts /system/etc/hosts`，同时使用原生 Android `SQLiteDatabase` 将 7 个常见漏网遥测域写入 AdAway 持久化用户表。 | **零写入只读 `/system` 分区**；自动校验核心放行域名（`account.xiaomi.com` / `i.mi.com` / `api.io.mi.com`）不被误拦。 |
-| **步骤 5 · 隐私收口 & 3 秒重启兜底** | 关闭后台 WLAN 随时扫描（`wifi_scan_always_enabled=0`）、弱网自动切换（`wifi_assistant=0`）与广告诊断开关，并部署本机专属 `/data/adb/restore_privacy.sh`。 | 临时 Root 意外重启后，重获 Root 只需点 App 右上角 **「3秒恢复」**，自动复原 Hosts 挂载、AFWall+ 规则与无线调试。 |
+| **步骤 1 · 设备体检 & 锁 OTA** | 读取机型、HyperOS 版本、双开空间状态、挂起 OTA 与配套软件状态；一键锁死并回读校验 4 项自动更新标志。 | 保留 `com.android.updater` 核心包不禁用；非小米 ROM 显示明确提示。 |
+| **步骤 2 · 应用层禁用 + 双开补刀** | 动态扫描本机已安装的 7 大遥测/广告组件并停用。 | **同步检查并禁用 `User 999` 双开空间活跃包**；仅用 `pm disable-user`，先做状态快照再修改。 |
+| **步骤 3 · AFWall+ 动态 UID 断网** | 写入前实时重查 `pm list packages -U` 获取本机真实 UID，使用标准 XML DOM 分别安全写入 `AFWallPrefs.xml` 与全局开关文件 `dev.ukanth.ufirewall_preferences.xml`。 | **代码层写死过滤 `UID 1000`（含多用户映射如 `99901000`）与 `<10000` 系统 UID；检测 `sharedUserId` 冲突自动中止；检测到已有白名单模式直接拒绝覆盖！** |
+| **步骤 4 · 纯内存 Hosts 挂载 & 补 7 域** | 纯内存 `mount --bind /data/adb/hosts/hosts /system/etc/hosts`，按严格解析器补齐 7 个常见漏网遥测域并记录挂载所有权标记；提供「一键复制 7 域」安全粘贴至 AdAway。 | **零改写只读 `/system` 分区；绝不直接篡改 AdAway 底层 SQLite 数据库（零 WAL 毁库风险）；纯本地核验零外网请求。** |
+| **步骤 5 · 隐私收口 & 重启恢复脚本** | 关闭后台 WLAN 随时扫描、弱网自动切换、个性化广告与日志上报，并在应用专属路径部署 SHA-256 可校验的恢复脚本 `/data/adb/hyperos_privacy_wizard/restore_privacy.sh`。 | **不静默修改无线调试开关或授权超时；不盲目回放第三方 `rules*.restore` 文件**，仅通过 AFWall+ 原生广播恢复并验通双栈规则。 |
 
 ---
 
 ## 安全与隐私承诺
 
-- **零联网权限**：`AndroidManifest.xml` 中**不声明 `android.permission.INTERNET`**（GitHub Actions CI 每次提交自动校验，且可用 `aapt2 dump permissions` 自行核验）。
-- **零个人数据采集**：无任何统计 SDK、无崩溃上报、无云端拉取，所有操作在本地完成并附带透明的执行日志抽屉。
-- **不修改系统分区**：严禁挂载改写 `/system`、`/product`、`/vendor`，全部配置均可点击底部 **「还原」** 一键回滚。
-- **单元测试守卫**：`PrivacySafetyTest` 覆盖多用户 `UID 1000` 硬拦截、`User 999` UID 规范化、`AFWallPrefs.xml` 幂等合并与核心云域名防误伤校验。
+- **真正纯离线 + 零联网权限**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`（GitHub Actions 对打包后的真实 APK 执行 `aapt2 dump permissions` 强断言），且整个 Root Shell 执行路径中**不包含任何 `ping` 或外网探测命令**。
+- **按快照精准回滚**：每次首次修改前先将原状态落盘至 `/data/adb/hyperos_privacy_wizard/snapshot.properties`；点击 **「回滚」** 仅还原经由本向导改动过的包、系统开关、AFWall+ 备份文件与仅由本向导挂载的内存 Hosts（不误伤第三方配置）。
+- **自动化回归单测**：`PrivacySafetyTest` 覆盖多用户 `UID 1000` 硬拦截、跨用户串 UID 拒绝、共享 UID 冲突检测、AFWall+ 白名单反转拒绝、畸形 XML/实体转义与 Tether 列表清洗、Hosts 注释与非回环 IP 解析，以及恢复脚本零盲目回放/零外联/零调试弱化断言。
 
 ---
 
@@ -70,7 +67,7 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 
 ### 实战避坑顺序（未解 BL / 只读分区必看）
 1. 在 KernelSU / Magisk 中为 `小米隐私向导`、`AFWall+`、`AdAway`、`InstallerX-Revived` 放行 Root 权限；
-2. **AdAway 三步法**：先在向导点一次 **步骤 4** 完成纯内存 Hosts 挂载 → 再打开 AdAway 选 Root 模式更新在线源（约 87,700+ 条）→ 回向导再点一次 **步骤 4** 把 7 个补漏域写入 AdAway 用户表；
+2. **AdAway 推荐顺序**：先在向导点 **步骤 4** 完成纯内存 Hosts 挂载 → 点「复制 7 域」并打开 AdAway（Root 模式）更新在线源、将 7 域粘入 AdAway 阻止列表保存；
 3. **HyperOS 保活**：长按桌面 `AFWall+` 和 `InstallerX-Revived` 图标 → 应用信息 → **省电策略选「无限制」**；
 4. **InstallerX 避坑**：授权方式选 `ROOT (KernelSU)`，**关闭「已启用 Xposed 模块」**（防止首页假激活），关闭「网络访问」后点击「锁定为默认安装器」。
 
@@ -81,7 +78,7 @@ GitHub 上已有不少 ADB / Shizuku 精简工具（如 UAD、Canta）以及 LSP
 需要 JDK 17 与 Android SDK（`compileSdk 36` / `minSdk 26`）：
 
 ```bash
-# 运行安全单元测试
+# 运行全部安全回归单元测试
 ./gradlew :app:testDebugUnitTest
 
 # 编译 Debug APK

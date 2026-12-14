@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.hyperos.privacywizard.core.CheckState
 import io.github.hyperos.privacywizard.core.FirewallCategory
 import io.github.hyperos.privacywizard.core.PrivacySpecs
 
@@ -110,7 +112,6 @@ fun WizardScreen(viewModel: WizardViewModel) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Busy status indicator
             if (ui.isBusy) {
                 item {
                     Surface(
@@ -139,7 +140,6 @@ fun WizardScreen(viewModel: WizardViewModel) {
                 }
             }
 
-            // Latest result banner
             ui.bannerMessage?.let { msg ->
                 item {
                     Surface(
@@ -177,31 +177,53 @@ fun WizardScreen(viewModel: WizardViewModel) {
                 }
             }
 
-            // Device Summary + Three Golden Redlines Card
             item {
                 DeviceSummaryHero(ui = ui, onOpenKernelSu = { launchPackage(context, PrivacySpecs.KERNELSU_PACKAGE, "KernelSU") })
             }
 
             // Step 1: Audit & Lock Auto-OTA
             item {
-                val stepDone = ui.device.hasRoot && ui.device.autoOtaLocked
+                val d = ui.device
+                val stepDone = d.hasRoot && d.autoOtaLocked == true
                 WizardStepCard(
                     stepNumber = 1,
                     title = "设备体检 & 锁死自动更新",
-                    subtitle = "关闭自动下载/智能更新，保留更新组件防异常",
-                    badgeText = if (stepDone) "已锁死" else "待执行",
+                    subtitle = "关闭 4 项自动更新标志，保留更新组件防异常",
+                    badgeText = when {
+                        !d.hasRoot -> "需 Root"
+                        stepDone -> "已锁死"
+                        d.autoOtaLocked == null -> "未知"
+                        else -> "待执行"
+                    },
                     badgeDone = stepDone,
                     expanded = ui.expandedStep == 1,
                     onToggle = { viewModel.selectStep(1) }
                 ) {
-                    val d = ui.device
+                    if (d.isXiaomiRom == false) {
+                        WarningBox("当前非小米 HyperOS / MIUI 系统，部分小米专属包名和设置键可能不适用，请谨慎执行。")
+                        Spacer(Modifier.height(8.dp))
+                    }
                     InfoRow("机型 / 系统", "${d.brand} ${d.model} · Android ${d.androidVersion}")
                     if (d.hyperOsVersion.isNotBlank()) {
                         InfoRow("系统版本", d.hyperOsVersion)
                     }
                     InfoRow("安全补丁", d.securityPatch)
-                    InfoRow("应用双开 (User 999)", if (d.hasUser999) "已开启（步骤 2 将自动补刀）" else "未启用")
-                    InfoRow("后台挂起 OTA 包", if (d.pendingOtaCount == 0) "0 个（安全）" else "${d.pendingOtaCount} 个（请先确认）")
+                    InfoRow(
+                        "应用双开 (User 999)",
+                        when (d.hasUser999) {
+                            true -> "已开启（步骤 2 将自动补刀）"
+                            false -> "未启用"
+                            null -> "未知（需 Root 体检）"
+                        }
+                    )
+                    InfoRow(
+                        "后台挂起 OTA 包",
+                        when (val cnt = d.pendingOtaCount) {
+                            null -> "未知（需 Root 体检）"
+                            0 -> "0 个（安全）"
+                            else -> "$cnt 个（请先确认）"
+                        }
+                    )
                     InfoRow(
                         "配套神器检测",
                         "AFWall+ ${yesNo(d.afwallInstalled)} · AdAway ${yesNo(d.adawayInstalled)} · InstallerX ${yesNo(d.installerXInstalled)}"
@@ -228,13 +250,14 @@ fun WizardScreen(viewModel: WizardViewModel) {
                 }
             }
 
-            // Step 2: Application Layer Disable + Dual App (User 999)
+            // Step 2: Disable Telemetry + Dual App User 999
             item {
-                val installed = ui.telemetryPkgs.filter { it.installedU0 || it.installedU999 }
+                val installed = ui.telemetryPkgs.filter { it.installedU0 == true || it.installedU999 == true }
                 val allDisabled = installed.isNotEmpty() && installed.all {
-                    (!it.installedU0 || it.disabledU0) && (!it.installedU999 || it.disabledU999)
+                    (it.installedU0 != true || it.disabledU0 == true) &&
+                        (it.installedU999 != true || it.disabledU999 == true)
                 }
-                val u999Leak = ui.telemetryPkgs.any { it.installedU999 && !it.disabledU999 }
+                val u999Leak = ui.telemetryPkgs.any { it.installedU999 == true && it.disabledU999 == false }
                 WizardStepCard(
                     stepNumber = 2,
                     title = "禁用 7 遥测包 + 双开补刀",
@@ -243,7 +266,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                         !ui.device.hasRoot -> "需 Root"
                         u999Leak -> "双开有漏网!"
                         allDisabled -> "已全禁"
-                        else -> "${installed.count { it.disabledU0 }}/${installed.size}"
+                        else -> "${installed.count { it.disabledU0 == true }}/${installed.size}"
                     },
                     badgeDone = allDisabled && !u999Leak,
                     badgeWarn = u999Leak,
@@ -251,23 +274,23 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     onToggle = { viewModel.selectStep(2) }
                 ) {
                     if (u999Leak) {
-                        WarningBox("检测到应用双开空间 (User 999) 存在未禁用的遥测包（常见偷吃 120MB+ 内存的 analytics），点击下方一键执行会自动补刀清零！")
+                        WarningBox("检测到应用双开空间 (User 999) 存在未禁用的遥测包，点击下方按钮会自动在 User 0 与 User 999 同步禁用并强停。")
                         Spacer(Modifier.height(8.dp))
                     }
                     ui.telemetryPkgs.forEach { item ->
-                        val present = item.installedU0 || item.installedU999
+                        val present = item.installedU0 == true || item.installedU999 == true
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = present) { viewModel.toggleTelemetryPkg(item.spec.packageName) }
+                                .clickable(enabled = present && !ui.isBusy) { viewModel.toggleTelemetryPkg(item.spec.packageName) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
                                 checked = item.selected && present,
                                 onCheckedChange = { if (present) viewModel.toggleTelemetryPkg(item.spec.packageName) },
-                                enabled = present
+                                enabled = present && !ui.isBusy
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -278,15 +301,16 @@ fun WizardScreen(viewModel: WizardViewModel) {
                                         color = if (present) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     val statusLabel = when {
+                                        item.installedU0 == null -> "未知"
                                         !present -> "未安装"
-                                        item.installedU999 && !item.disabledU999 -> "双开活跃"
-                                        item.disabledU0 -> "已禁用"
+                                        item.installedU999 == true && item.disabledU999 == false -> "双开活跃"
+                                        item.disabledU0 == true -> "已禁用"
                                         else -> "运行中"
                                     }
                                     val statusColor = when {
-                                        !present -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        item.installedU999 && !item.disabledU999 -> MaterialTheme.colorScheme.error
-                                        item.disabledU0 -> MaterialTheme.colorScheme.primary
+                                        item.installedU0 == null || !present -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        item.installedU999 == true && item.disabledU999 == false -> MaterialTheme.colorScheme.error
+                                        item.disabledU0 == true -> MaterialTheme.colorScheme.primary
                                         else -> WizardPalette.Amber
                                     }
                                     Text(
@@ -321,25 +345,40 @@ fun WizardScreen(viewModel: WizardViewModel) {
             // Step 3: AFWall+ Dynamic UID Firewall
             item {
                 val fw = ui.firewall
-                val fwOk = fw.ipv4RuleCount > 0 && fw.uid1000RuleCount == 0
+                val fwOk = fw.isDualStackActiveAndSafe
+                val isWhitelistBlocked = fw.blockMode.isNotBlank() && fw.blockMode != "blacklist"
                 WizardStepCard(
                     stepNumber = 3,
                     title = "AFWall+ 动态 UID 精准断网",
-                    subtitle = "实时识别本机真实 UID，严禁触碰 UID 1000",
+                    subtitle = "实时重查本机 UID，强制禁碰 UID 1000 且不反转白名单",
                     badgeText = when {
-                        fwOk -> "IPv4 ${fw.ipv4RuleCount} 条"
+                        isWhitelistBlocked -> "白名单保护"
+                        fwOk -> "双栈生效"
                         !fw.afwallInstalled -> "未装 AFWall+"
                         !ui.device.hasRoot -> "需 Root"
                         else -> "待配置"
                     },
                     badgeDone = fwOk,
+                    badgeWarn = isWhitelistBlocked || (fw.uid1000RuleCount ?: 0) > 0,
                     expanded = ui.expandedStep == 3,
                     onToggle = { viewModel.selectStep(3) }
                 ) {
-                    WarningBox("安全硬红线：按包名动态读取本机真实 UID，代码层强制过滤 UID 1000 绝不误封。若重度依赖某输入法的「在线语音转文字」，请取消该输入法的勾选；执行后可点右侧 AFWall+ 确认菜单显示「禁用防火墙」，并长按图标将小米省电策略设为「无限制」。")
+                    WarningBox(
+                        if (isWhitelistBlocked) {
+                            "检测到 AFWall+ 当前处于「${fw.blockMode}」模式，本向导已自动禁止覆写以防反向断网。如需使用黑名单方案，请先在 AFWall+ 手动切为黑名单并清空旧列表。"
+                        } else {
+                            "安全硬红线：写入前实时按包名解析本机 UID 并校验共享 UID，代码层强制排除 UID 1000；若常用某输入法在线语音转文字请取消勾选；写入后可点右侧 AFWall+ 确认菜单显示「禁用防火墙」并长按设小米省电为「无限制」。"
+                        }
+                    )
                     Spacer(Modifier.height(8.dp))
                     InfoRow("AFWall+ 状态", if (fw.afwallInstalled) "已安装（模式：${fw.blockMode.ifBlank { "未初始化" }}）" else "未安装，请先安装并打开一次")
-                    InfoRow("当前生效规则", "IPv4 ${fw.ipv4RuleCount} / IPv6 ${fw.ipv6RuleCount} 条 · UID 1000 拦截=${fw.uid1000RuleCount}")
+                    InfoRow(
+                        "双栈规则核验",
+                        "IPv4 ${fw.ipv4RuleCount ?: "未知"}(hook=${fw.ipv4OutputHook ?: "?"}) · IPv6 ${fw.ipv6RuleCount ?: "未知"}(hook=${fw.ipv6OutputHook ?: "?"}) · UID1000=${fw.uid1000RuleCount ?: "未知"}"
+                    )
+                    fw.profileXmlError?.let { err ->
+                        InfoRow("配置文件诊断", "异常：$err")
+                    }
                     Spacer(Modifier.height(6.dp))
 
                     val installedTargets = fw.targets.filter { it.isInstalled }
@@ -365,13 +404,14 @@ fun WizardScreen(viewModel: WizardViewModel) {
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable { viewModel.toggleFirewallTarget(target.spec.packageName) }
+                                            .clickable(enabled = !ui.isBusy) { viewModel.toggleFirewallTarget(target.spec.packageName) }
                                             .padding(vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Checkbox(
                                             checked = target.selected,
-                                            onCheckedChange = { viewModel.toggleFirewallTarget(target.spec.packageName) }
+                                            onCheckedChange = { viewModel.toggleFirewallTarget(target.spec.packageName) },
+                                            enabled = !ui.isBusy
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -382,8 +422,8 @@ fun WizardScreen(viewModel: WizardViewModel) {
                                                     fontFamily = FontFamily.Monospace,
                                                     color = MaterialTheme.colorScheme.tertiary
                                                 )
-                                                if (target.alreadyBlocked) {
-                                                    Text("已封", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                if (target.alreadyBlockedInBlacklist) {
+                                                    Text("已在黑名单", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                                 }
                                             }
                                             Text(
@@ -402,7 +442,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { viewModel.executeStep3Firewall() },
-                            enabled = !ui.isBusy && fw.afwallInstalled && installedTargets.isNotEmpty(),
+                            enabled = !ui.isBusy && fw.afwallInstalled && installedTargets.isNotEmpty() && !isWhitelistBlocked,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -420,65 +460,105 @@ fun WizardScreen(viewModel: WizardViewModel) {
                 }
             }
 
-            // Step 4: AdAway Memory Hosts + 7 Missing Domains
+            // Step 4: Pure-Memory Hosts Mount + Copy 7 Domains for AdAway (Zero DB corruption risk!)
             item {
                 val h = ui.hosts
-                val hostsOk = h.isMemoryMounted && h.missingExtraDomains.isEmpty() && h.blockedProtectedDomains.isEmpty()
+                val hostsOk = h.isMemoryMounted == true &&
+                    h.missingExtraDomains?.isEmpty() == true &&
+                    h.blockedProtectedDomains?.isEmpty() == true
                 WizardStepCard(
                     stepNumber = 4,
                     title = "AdAway 补 7 域 & 内存 Hosts",
-                    subtitle = "纯内存 mount --bind 挂载，零改写只读系统分区",
+                    subtitle = "纯内存 mount --bind 挂载，不改 AdAway 数据库零毁库风险",
                     badgeText = when {
                         !ui.device.hasRoot -> "需 Root"
-                        hostsOk -> "${h.hostsLineCount} 行生效"
+                        hostsOk -> "${h.hostsLineCount ?: "?"} 行生效"
+                        h.missingExtraDomains == null -> "未知"
                         else -> "缺 ${h.missingExtraDomains.size} 域"
                     },
                     badgeDone = hostsOk,
                     expanded = ui.expandedStep == 4,
                     onToggle = { viewModel.selectStep(4) }
                 ) {
-                    WarningBox("未解 BL 正确顺序：① 先点下方「一键补 7 域并内存挂载」让只读 hosts 变为内存可写 → ② 点右侧「AdAway」选 Root 模式更新 87,700+ 在线源 → ③ 回来再点一次本步将 7 域持久化写入 AdAway 数据库。")
+                    WarningBox("未解 BL 推荐顺序：① 先点下方「纯内存挂载并补 7 域」让只读 hosts 变为内存可写 → ② 点「复制 7 域」并打开 AdAway（Root 模式）更新 87,700+ 在线源、粘入阻止列表持久保存 → ③ 绝不直接读写 AdAway 底层数据库，杜绝 WAL 损坏。")
                     Spacer(Modifier.height(8.dp))
-                    InfoRow("AdAway 状态", if (h.adawayInstalled) "已安装（按上方 ①→②→③ 顺序操作）" else "未安装（仍可独立使用纯内存 7 域拦截）")
-                    InfoRow("内存挂载状态", if (h.isMemoryMounted) "已纯内存挂载（${h.hostsLineCount} 行）" else "尚未挂载（当前 ${h.hostsLineCount} 行）")
-                    InfoRow("7 个补漏遥测域", if (h.missingExtraDomains.isEmpty()) "全部 7/7 已生效" else "缺失：${h.missingExtraDomains.joinToString(", ")}")
+                    InfoRow("AdAway 状态", if (h.adawayInstalled) "已安装" else "未安装（仍可独立使用纯内存 7 域挂载）")
+                    InfoRow(
+                        "内存挂载状态",
+                        when (h.isMemoryMounted) {
+                            true -> "已挂载（${h.hostsLineCount ?: "?"} 行${if (h.ownedByWizard == true) " · 本向导管理" else ""}）"
+                            false -> "尚未挂载（当前 ${h.hostsLineCount ?: "?"} 行）"
+                            null -> "未知（需 Root 体检）"
+                        }
+                    )
+                    InfoRow(
+                        "7 个补漏遥测域",
+                        when (val miss = h.missingExtraDomains) {
+                            null -> "未知（需 Root 体检）"
+                            emptyList<String>() -> "全部 7/7 已映射至回环拦截"
+                            else -> "缺失：${miss.joinToString(", ")}"
+                        }
+                    )
                     InfoRow(
                         "核心云白名单保护",
-                        if (h.blockedProtectedDomains.isEmpty()) "正常放行（小米账号 / 小米云 / 米家）"
-                        else "警告：误拦了 ${h.blockedProtectedDomains.joinToString(", ")}"
+                        when (val bp = h.blockedProtectedDomains) {
+                            null -> "未知（需 Root 体检）"
+                            emptyList<String>() -> "正常放行（小米账号 / 小米云 / 米家）"
+                            else -> "警告：误拦了 ${bp.joinToString(", ")}"
+                        }
                     )
                     Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { viewModel.executeStep4Hosts() },
+                        enabled = !ui.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("纯内存挂载 Hosts 并补 7 域")
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { viewModel.executeStep4Hosts() },
-                            enabled = !ui.isBusy,
+                        OutlinedButton(
+                            onClick = {
+                                val text = PrivacySpecs.EXTRA_HOSTS_DOMAINS.joinToString("\n")
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cb.setPrimaryClip(ClipData.newPlainText("extra_hosts_domains", text))
+                                Toast.makeText(context, "已复制 7 个补漏域名，可粘贴至 AdAway 阻止列表", Toast.LENGTH_SHORT).show()
+                            },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("一键补 7 域并内存挂载")
+                            Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("复制 7 域", fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { launchPackage(context, PrivacySpecs.ADAWAY_PACKAGE, "AdAway") },
+                            modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("AdAway")
+                            Text("打开 AdAway", fontSize = 12.sp)
                         }
                     }
                 }
             }
 
-            // Step 5: Privacy Switches + InstallerX + Reboot 3s Recovery Script
+            // Step 5: Privacy Switches + InstallerX + Verified Reboot Recovery Script
             item {
                 val d = ui.device
-                val step5Done = d.wifiScanOff && d.wifiAssistantOff && d.restoreScriptInstalled
+                val step5Done = d.wifiScanOff == true &&
+                    d.wifiAssistantOff == true &&
+                    d.adPersonalizedOff == true &&
+                    d.uploadLogOff == true &&
+                    d.restoreScriptVerified == true
                 WizardStepCard(
                     stepNumber = 5,
                     title = "隐私收口 · 装包 & 重启兜底",
-                    subtitle = "关后台扫描/弱网切，部署 /data/adb/restore_privacy.sh",
+                    subtitle = "关后台扫描/弱网切/广告诊断，部署校验版恢复脚本",
                     badgeText = when {
-                        !ui.device.hasRoot -> "需 Root"
+                        !d.hasRoot -> "需 Root"
                         step5Done -> "已就绪"
                         else -> "待完成"
                     },
@@ -486,17 +566,25 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     expanded = ui.expandedStep == 5,
                     onToggle = { viewModel.selectStep(5) }
                 ) {
-                    InfoRow("后台 WLAN 随时扫描", if (d.wifiScanOff) "已关闭 (0)" else "开启中")
-                    InfoRow("WLAN 弱网自动切换", if (d.wifiAssistantOff) "已关闭 (0)" else "开启中")
+                    InfoRow("后台 WLAN 随时扫描", boolUnknownText(d.wifiScanOff, "已关闭 (0)", "开启中"))
+                    InfoRow("WLAN 弱网自动切换", boolUnknownText(d.wifiAssistantOff, "已关闭 (0)", "开启中"))
+                    InfoRow("个性化广告 / 诊断日志", "${boolUnknownText(d.adPersonalizedOff, "关", "开")} / ${boolUnknownText(d.uploadLogOff, "关", "开")}")
                     InfoRow(
                         "InstallerX 离线装包",
                         when {
-                            d.installerXIsDefault -> "已锁定为默认安装器 ✓（建议将小米省电策略设为无限制）"
-                            d.installerXInstalled -> "已安装：请选 ROOT 授权 → 关「已启用 Xposed」→ 关网络访问 → 锁定默认，并设省电无限制"
+                            d.installerXIsDefault == true -> "已锁定为默认安装器 ✓（建议将小米省电设为无限制）"
+                            d.installerXInstalled -> "已安装：请选 ROOT 授权 → 关「已启用 Xposed」→ 关网络访问 → 锁定默认"
                             else -> "未安装（建议安装以摆脱系统装包联网校验）"
                         }
                     )
-                    InfoRow("重启 3 秒恢复脚本", if (d.restoreScriptInstalled) "已部署于 ${PrivacySpecs.RESTORE_SCRIPT_PATH}" else "尚未部署")
+                    InfoRow(
+                        "重启安全恢复脚本",
+                        when (d.restoreScriptVerified) {
+                            true -> "已部署且 SHA-256 校验通过（不修改无线调试策略）"
+                            false -> "尚未部署或版本需更新"
+                            null -> "未知（需 Root 体检）"
+                        }
+                    )
 
                     Spacer(Modifier.height(10.dp))
                     Button(
@@ -505,7 +593,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("关闭扫描/弱网切 + 部署重启恢复脚本")
+                        Text("关闭隐私开关 + 部署校验版恢复脚本")
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -533,7 +621,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
 
     // Verification Dialog
     ui.verificationItems?.let { items ->
-        val passCount = items.count { it.passed }
+        val passCount = items.count { it.state == CheckState.PASS }
         AlertDialog(
             onDismissRequest = { viewModel.dismissVerification() },
             icon = {
@@ -551,10 +639,15 @@ fun WizardScreen(viewModel: WizardViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top
                         ) {
+                            val (icon, tint) = when (item.state) {
+                                CheckState.PASS -> Icons.Outlined.CheckCircle to MaterialTheme.colorScheme.primary
+                                CheckState.FAIL -> Icons.Outlined.ErrorOutline to MaterialTheme.colorScheme.error
+                                CheckState.UNKNOWN -> Icons.AutoMirrored.Outlined.HelpOutline to MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                             Icon(
-                                imageVector = if (item.passed) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                                imageVector = icon,
                                 contentDescription = null,
-                                tint = if (item.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                tint = tint,
                                 modifier = Modifier.size(18.dp).padding(top = 2.dp)
                             )
                             Column {
@@ -573,15 +666,15 @@ fun WizardScreen(viewModel: WizardViewModel) {
         )
     }
 
-    // Rollback Confirmation Dialog
+    // Rollback Confirmation Dialog (honest scope!)
     if (ui.showRollbackDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.setRollbackDialogVisible(false) },
             icon = { Icon(Icons.Outlined.Restore, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("确认一键全部还原？") },
+            title = { Text("按快照回滚本向导改动？") },
             text = {
                 Text(
-                    "将恢复启用 7 个系统组件（含双开空间）、还原 AFWall+ 备份配置、卸载纯内存 Hosts 挂载并恢复 WLAN 默认开关。不会删除你的个人数据或软件。",
+                    "仅按执行前记录的快照还原经由本向导修改过的项：重新启用被本向导禁用的组件、还原修改过的 OTA/WLAN/广告设置原值、还原 AFWall+ 备份文件、卸载仅由本向导创建的内存 Hosts 挂载并清理恢复脚本。第三方手动改动或 AdAway 自身数据不会被触碰。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -590,7 +683,7 @@ fun WizardScreen(viewModel: WizardViewModel) {
                     onClick = { viewModel.executeRollbackAll() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("确认还原")
+                    Text("确认回滚")
                 }
             },
             dismissButton = {
@@ -716,7 +809,7 @@ private fun TopHeaderBar(
                         ) {
                             Icon(Icons.Outlined.Bolt, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.secondary)
                             Spacer(Modifier.width(3.dp))
-                            Text("3秒恢复", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
+                            Text("重启恢复", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     IconButton(onClick = onRefresh, enabled = !isBusy) {
@@ -795,7 +888,7 @@ private fun DeviceSummaryHero(
                 ) {
                     RedlineChip("零写 /system", Modifier.weight(1f))
                     RedlineChip("禁碰 UID 1000", Modifier.weight(1f))
-                    RedlineChip("支持一键回滚", Modifier.weight(1f))
+                    RedlineChip("按快照可回滚", Modifier.weight(1f))
                 }
             }
         }
@@ -1010,7 +1103,7 @@ private fun BottomActionDeck(
                 ) {
                     Icon(Icons.Outlined.Restore, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.width(3.dp))
-                    Text("还原", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    Text("回滚", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 }
             }
         }
@@ -1018,6 +1111,12 @@ private fun BottomActionDeck(
 }
 
 private fun yesNo(flag: Boolean): String = if (flag) "✓" else "✗"
+
+private fun boolUnknownText(flag: Boolean?, yes: String, no: String): String = when (flag) {
+    true -> yes
+    false -> no
+    null -> "未知"
+}
 
 private fun launchPackage(context: Context, packageName: String, label: String) {
     val intent = context.packageManager.getLaunchIntentForPackage(packageName)
